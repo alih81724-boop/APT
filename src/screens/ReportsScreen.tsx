@@ -514,9 +514,9 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     }
   };
 
-  const handleDownloadSheetsWorkbook = () => {
+  const handleDownloadSheetsWorkbook = async () => {
     try {
-      downloadGoogleSheetsWorkbookReport({
+      await downloadGoogleSheetsWorkbookReport({
         data,
         dailyLedgerGroups,
         dateRangeLabel,

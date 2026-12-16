@@ -1934,9 +1934,9 @@ export default function App() {
     }
   }, [data.settings, pushToast]);
 
-  const handleDownloadSheetsReport = useCallback(() => {
+  const handleDownloadSheetsReport = useCallback(async () => {
     try {
-      downloadGoogleSheetsWorkbookReport({ data });
+      await downloadGoogleSheetsWorkbookReport({ data });
       pushToast('success', 'Google Sheets (.xlsx) report downloaded');
     } catch {
       pushToast('error', 'Could not generate Google Sheets report');
