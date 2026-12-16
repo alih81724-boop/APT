@@ -9,6 +9,7 @@ export type SheetName =
   | 'Gate_Log'
   | 'Employees'
   | 'Salary_Ledger'
+  | 'Capital_Investment'
   | 'Settings';
 
 export type PartyType = 'Supplier' | 'Buyer' | 'Both';
@@ -241,6 +242,24 @@ export interface SalaryRecord {
   notes: string;
 }
 
+export type CapitalEntryType =
+  | 'Capital Introduced'
+  | 'Additional Working Capital'
+  | 'Partner Loan In'
+  | 'Drawing / Withdrawal'
+  | 'Loan Repayment';
+
+export interface CapitalRecord {
+  rowNumber: number;
+  date: string;
+  entryType: CapitalEntryType;
+  investorOrSource: string;
+  amount: number;
+  paymentMode: PaymentMode;
+  paymentRef: string;
+  notes: string;
+}
+
 export interface SettingRow {
   rowNumber: number;
   key: string;
@@ -274,6 +293,7 @@ export interface AllSheetData {
   gateLogs: GateLogRecord[];
   employees: EmployeeRecord[];
   salaryLedger: SalaryRecord[];
+  capitalEntries: CapitalRecord[];
   settingRows: SettingRow[];
   settings: AppSettings;
 }

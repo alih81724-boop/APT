@@ -125,6 +125,15 @@ export const SHEET_HEADERS: Record<SheetName, string[]> = {
     'Proof_Id',
     'Notes',
   ],
+  Capital_Investment: [
+    'Date',
+    'Entry_Type',
+    'Investor_Or_Source',
+    'Amount',
+    'Payment_Mode',
+    'Payment_Ref',
+    'Notes',
+  ],
   Settings: ['Key', 'Value'],
 };
 
@@ -141,7 +150,7 @@ export function buildDefaultSettingsRows(): (string | number)[][] {
 }
 
 /**
- * Returns a completely clean 11-tab sheet structure containing only Row 1 headers
+ * Returns a completely clean 12-tab sheet structure containing only Row 1 headers
  * and default business profile settings (zero dummy/sample ledger records).
  */
 export function buildEmptySheetRows(): Record<SheetName, (string | number)[][]> {
@@ -156,6 +165,7 @@ export function buildEmptySheetRows(): Record<SheetName, (string | number)[][]> 
     Gate_Log: [SHEET_HEADERS.Gate_Log],
     Employees: [SHEET_HEADERS.Employees],
     Salary_Ledger: [SHEET_HEADERS.Salary_Ledger],
+    Capital_Investment: [SHEET_HEADERS.Capital_Investment],
     Settings: buildDefaultSettingsRows(),
   };
 }

@@ -2,6 +2,7 @@ import * as XLSX from 'xlsx';
 import { SHEET_HEADERS } from '../data/seedData';
 import { AllSheetData } from '../types';
 import { calculateDashboardMetrics } from './calculations';
+import { buildProfitLossAndCapitalReports, isCapitalInflow } from './financialSheets';
 import { getTodayISO, round2 } from './formatters';
 import { DailyLedgerGroup } from './pdfGenerator';
 
@@ -35,6 +36,7 @@ export function downloadGoogleSheetsWorkbookReport(options: {
 }): void {
   const { data, dailyLedgerGroups, dateRangeLabel, filenamePrefix } = options;
   const metrics = calculateDashboardMetrics(data);
+  const { profitLoss, capitalTurnover } = buildProfitLossAndCapitalReports(data);
   const today = getTodayISO();
 
   const wb = XLSX.utils.book_new();
@@ -53,18 +55,26 @@ export function downloadGoogleSheetsWorkbookReport(options: {
     ['Total Available Stock (kg)', round2(metrics.totalAllStockKg)],
     ['Pure Copper Stock (kg)', round2(metrics.copperStockKg)],
     ['Total Stock Valuation (INR)', round2(metrics.totalAllStockValue)],
-    ['Total Sales Revenue (INR)', round2(metrics.totalSales)],
+    ['Total Sales Turnover (INR)', round2(metrics.totalSales)],
+    ['Cost of Goods Sold - COGS (INR)', round2(profitLoss.cogs)],
+    ['Gross Profit (INR)', round2(profitLoss.grossProfit)],
+    ['Gross Profit Margin (%)', round2(profitLoss.grossMarginPercent)],
     ['Total Purchases Cost (INR)', round2(metrics.totalPurchases)],
     ['Total Operating Expenses (INR)', round2(metrics.totalExpenses)],
     ['Total Recovery Cost (INR)', round2(metrics.totalRecoveryCost)],
-    ['Estimated Net Profit (INR)', round2(metrics.estimatedProfit)],
-    ['Live Cash Position (INR)', round2(metrics.cashPosition)],
+    ['Net Profit / Loss (INR)', round2(profitLoss.netProfitLoss)],
+    ['Net Profit / Loss Margin (%)', round2(profitLoss.netMarginPercent)],
+    ['Net Capital Invested (INR)', round2(capitalTurnover.netCapitalInvested)],
+    ['Capital Turnover Ratio (x)', round2(capitalTurnover.capitalTurnoverRatio)],
+    ['Return on Capital - ROI (%)', round2(capitalTurnover.roiPercent)],
+    ['Live Operating Cash Position (INR)', round2(metrics.cashPosition)],
     ['Total Receivable from Buyers (INR)', round2(metrics.totalReceivable)],
     ['Total Payable to Suppliers (INR)', round2(metrics.totalPayable)],
     ['Average Copper Recovery (%)', round2(metrics.averageRecoveryPercent)],
     ['Target Copper Recovery (%)', round2(data.settings.targetRecoveryPercent)],
     ['Total Employees', data.employees.length],
     ['Salary Ledger Entries', data.salaryLedger.length],
+    ['Capital Investment Entries', data.capitalEntries.length],
   ];
   appendSheet(wb, 'Executive_Summary', summaryRows);
 
@@ -167,7 +177,150 @@ export function downloadGoogleSheetsWorkbookReport(options: {
   }
   appendSheet(wb, 'Daily_Ledger', ledgerRows);
 
-  // 3. All 11 APT Operational Sheets
+  // 3. Net Profit / Loss & Margin Sheet
+  const plRows: (string | number)[][] = [
+    ['APT — NET PROFIT / LOSS & MARGIN SHEET', '', '', '', '', '', '', '', ''],
+    ['Generated Date', today, 'Firm', data.settings.firmName],
+    [],
+    ['OVERALL P&L & MARGIN STATEMENT', 'Amount (INR)', '% of Sales Turnover', 'Notes'],
+    ['1. Total Sales Turnover (Revenue)', profitLoss.salesTurnover, 100, `${profitLoss.totalSoldKg} kg sold @ avg ₹${profitLoss.avgSellRatePerKg}/kg`],
+    ['2. Less: Cost of Goods Sold (COGS)', profitLoss.cogs, profitLoss.salesTurnover > 0 ? round2((profitLoss.cogs / profitLoss.salesTurnover) * 100) : 0, `Avg material cost ₹${profitLoss.avgCostRatePerKg}/kg`],
+    ['3. Gross Profit & Gross Margin %', profitLoss.grossProfit, profitLoss.grossMarginPercent, 'Sales Turnover minus COGS'],
+    ['4. Less: Copper Recovery / Processing Cost', profitLoss.recoveryCost, profitLoss.salesTurnover > 0 ? round2((profitLoss.recoveryCost / profitLoss.salesTurnover) * 100) : 0, 'Smelting, furnace & stripping direct costs'],
+    ['5. Less: Staff Salary Expenses', profitLoss.staffSalaryCost, profitLoss.salesTurnover > 0 ? round2((profitLoss.staffSalaryCost / profitLoss.salesTurnover) * 100) : 0, 'Synced worker salary & wages'],
+    ['6. Less: Other Operating Expenses', profitLoss.otherOperatingExpenses, profitLoss.salesTurnover > 0 ? round2((profitLoss.otherOperatingExpenses / profitLoss.salesTurnover) * 100) : 0, 'Rent, electricity, freight, maintenance & shop bills'],
+    ['7. NET PROFIT / (LOSS) & NET MARGIN %', profitLoss.netProfitLoss, profitLoss.netMarginPercent, profitLoss.statusLabel],
+    [],
+    ['MONTHLY PROFIT / LOSS & MARGIN BREAKDOWN'],
+    [
+      'Month',
+      'Sales Bills',
+      'Sold Qty (kg)',
+      'Sales Turnover (INR)',
+      'Est. COGS (INR)',
+      'Gross Profit (INR)',
+      'Gross Margin (%)',
+      'Recovery Cost (INR)',
+      'Operating Expenses (INR)',
+      'Net Profit / Loss (INR)',
+      'Net Margin (%)',
+    ],
+    ...profitLoss.monthlyRows.map((m) => [
+      m.monthLabel,
+      m.salesCount,
+      m.soldWeightKg,
+      m.salesTurnover,
+      m.cogs,
+      m.grossProfit,
+      m.grossMarginPercent,
+      m.recoveryCost,
+      m.operatingExpenses,
+      m.netProfitLoss,
+      m.netMarginPercent,
+    ]),
+    [],
+    ['DEAL-WISE SALES MARGIN SHEET'],
+    [
+      'Date',
+      'Buyer',
+      'Material',
+      'Batch ID',
+      'Weight (kg)',
+      'Sell Rate (INR/kg)',
+      'Sale Value (INR)',
+      'Cost Rate (INR/kg)',
+      'Cost Basis',
+      'Est. Cost (INR)',
+      'Gross Margin (INR)',
+      'Margin (%)',
+    ],
+    ...profitLoss.saleMarginRows.map((s) => [
+      s.date,
+      s.buyer,
+      s.material,
+      s.batchId,
+      s.weightKg,
+      s.sellRatePerKg,
+      s.revenue,
+      s.costRatePerKg,
+      s.costSource,
+      s.estimatedCost,
+      s.grossProfit,
+      s.marginPercent,
+    ]),
+  ];
+  appendSheet(wb, 'Net_Profit_Loss_Margin', plRows);
+
+  // 4. Capital Investment & Turnover Sheet
+  const capitalTurnoverRows: (string | number)[][] = [
+    ['APT — CAPITAL INVESTMENT & TURNOVER SHEET', '', '', ''],
+    ['Generated Date', today, 'Firm', data.settings.firmName],
+    [],
+    ['CAPITAL STRUCTURE SUMMARY', 'Amount (INR)', 'Notes'],
+    ['Capital Introduced (Opening / Owner Equity)', capitalTurnover.capitalIntroduced, 'Initial & equity capital added'],
+    ['Additional Working Capital Added', capitalTurnover.additionalWorkingCapital, 'Top-up business funds'],
+    ['Partner / Unsecured Loan Inflow', capitalTurnover.partnerLoanIn, 'Short/long term loan into business'],
+    ['Total Capital Inflows', capitalTurnover.totalCapitalAdded, 'Total funds injected'],
+    ['Less: Drawings / Profit Withdrawals', capitalTurnover.drawings, 'Owner withdrawals'],
+    ['Less: Loan Repayments', capitalTurnover.loanRepayments, 'Principal repayments'],
+    ['Total Capital Outflows', capitalTurnover.totalCapitalWithdrawn, 'Total funds taken out'],
+    ['NET CAPITAL INVESTED IN BUSINESS', capitalTurnover.netCapitalInvested, 'Total Inflows minus Outflows'],
+    [],
+    ['TURNOVER & RETURN METRICS', 'Value', 'Formula / Meaning'],
+    ['Total Sales Turnover (INR)', capitalTurnover.businessTurnover, `${capitalTurnover.soldWeightKg} kg total sales`],
+    ['Total Purchase Turnover (INR)', capitalTurnover.purchaseTurnover, `${capitalTurnover.purchasedWeightKg} kg total purchases`],
+    ['Total Trade Volume (Sales + Purchases) (INR)', capitalTurnover.totalTradeVolume, 'Combined buy + sell volume'],
+    ['Capital Turnover Ratio (x)', capitalTurnover.capitalTurnoverRatio, 'Sales Turnover / Net Capital Invested'],
+    ['Trade Volume Turnover Ratio (x)', capitalTurnover.tradeVolumeTurnoverRatio, 'Total Trade Volume / Net Capital Invested'],
+    ['Working Capital Employed (INR)', capitalTurnover.workingCapitalEmployed, 'Closing Stock + Buyer Receivables - Supplier Payables'],
+    ['Working Capital Turnover Ratio (x)', capitalTurnover.workingCapitalTurnoverRatio, 'Sales Turnover / Working Capital Employed'],
+    ['Net Profit / (Loss) (INR)', capitalTurnover.netProfitLoss, `Net Margin ${capitalTurnover.netMarginPercent}%`],
+    ['Return on Capital Invested - ROI (%)', capitalTurnover.roiPercent, '(Net Profit / Net Capital Invested) x 100'],
+    ['Closing Stock Valuation (INR)', capitalTurnover.closingStockValue, 'Current unsold inventory at cost'],
+    ['Pending Buyer Receivables (INR)', capitalTurnover.totalReceivable, 'Yet to collect from buyers'],
+    ['Pending Supplier Payables (INR)', capitalTurnover.totalPayable, 'Yet to pay suppliers'],
+    ['Cash Balance (with Capital Inflows) (INR)', capitalTurnover.cashBalanceWithCapital, 'Net Capital + Operating Cash Flow'],
+    [],
+    ['MONTHLY TURNOVER & CAPITAL UTILIZATION'],
+    [
+      'Month',
+      'Capital Added (INR)',
+      'Drawings / Repaid (INR)',
+      'Cumulative Net Capital (INR)',
+      'Sales Turnover (INR)',
+      'Purchase Spend (INR)',
+      'Monthly Capital Turnover (x)',
+      'Net Profit / Loss (INR)',
+      'Net Margin (%)',
+    ],
+    ...capitalTurnover.monthlyRows.map((m) => [
+      m.monthLabel,
+      m.capitalAdded,
+      m.capitalWithdrawn,
+      m.cumulativeNetCapital,
+      m.salesTurnover,
+      m.purchaseSpend,
+      m.monthlyTurnoverRatio,
+      m.netProfitLoss,
+      m.netMarginPercent,
+    ]),
+    [],
+    ['CAPITAL INVESTMENT REGISTER'],
+    ['Date', 'Entry Type', 'Flow', 'Investor / Source', 'Amount (INR)', 'Mode', 'Ref No', 'Notes'],
+    ...data.capitalEntries.map((c) => [
+      c.date,
+      c.entryType,
+      isCapitalInflow(c.entryType) ? 'Inflow (+)' : 'Outflow (-)',
+      c.investorOrSource,
+      c.amount,
+      c.paymentMode,
+      c.paymentRef,
+      c.notes,
+    ]),
+  ];
+  appendSheet(wb, 'Capital_Turnover', capitalTurnoverRows);
+
+  // 5. All 12 APT Operational Sheets
   appendSheet(wb, 'Purchases', [
     SHEET_HEADERS.Purchases,
     ...data.purchases.map((p) => [
@@ -343,6 +496,19 @@ export function downloadGoogleSheetsWorkbookReport(options: {
       sal.paymentRef,
       sal.proofId,
       sal.notes,
+    ]),
+  ]);
+
+  appendSheet(wb, 'Capital_Investment', [
+    SHEET_HEADERS.Capital_Investment,
+    ...data.capitalEntries.map((cap) => [
+      cap.date,
+      cap.entryType,
+      cap.investorOrSource,
+      cap.amount,
+      cap.paymentMode,
+      cap.paymentRef,
+      cap.notes,
     ]),
   ]);
 

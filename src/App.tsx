@@ -40,6 +40,7 @@ import {
 } from './services/googleSheetsDirect';
 import {
   addSheetRow,
+  buildCapitalRow,
   buildEmployeeRow,
   buildExpenseRow,
   buildGateLogRow,
@@ -64,9 +65,11 @@ import { generateBatchId } from './services/gatePhotoStore';
 import {
   AllSheetData,
   AppSettings,
+  CapitalEntryType,
   EmployeeRecord,
   NavTab,
   PartyType,
+  PaymentMode,
   SheetConfig,
   StockBatchRecord,
   ToastMessage,
@@ -123,6 +126,7 @@ const INITIAL_DATA: AllSheetData = {
   gateLogs: [],
   employees: [],
   salaryLedger: [],
+  capitalEntries: [],
   settingRows: [],
   settings: DEFAULT_SETTINGS,
 };
@@ -586,9 +590,9 @@ export default function App() {
     const confirmed = await requestSheetConfirmation({
       title: 'Create New Blank APT Google Sheet?',
       description:
-        'This will create a clean 11-tab spreadsheet named "APT - Arsh Prime Trading Ledger" in your Google Sheets account with Row 1 column headers and default firm settings (zero dummy data).',
+        'This will create a clean 12-tab spreadsheet named "APT - Arsh Prime Trading Ledger" in your Google Sheets account with Row 1 column headers and default firm settings (zero dummy data).',
       details: [
-        'Creates 11 tabs: Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, Salary_Ledger, Settings',
+        'Creates 12 tabs: Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, Salary_Ledger, Capital_Investment, Settings',
         'Writes Row 1 headers and Arsh Prime Trading profile settings only',
         'Automatically connects APT to sync all future entries with this sheet',
       ],
@@ -647,7 +651,7 @@ export default function App() {
       const confirmed = await requestSheetConfirmation({
         title: 'Connect Existing Google Sheet?',
         description:
-          'APT will verify this spreadsheet and add any missing ledger tabs (Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, Salary_Ledger, Settings) with Row 1 headers if empty. Existing data rows will not be deleted.',
+          'APT will verify this spreadsheet and add any missing ledger tabs (Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, Salary_Ledger, Capital_Investment, Settings) with Row 1 headers if empty. Existing data rows will not be deleted.',
         details: [`Spreadsheet ID: ${spreadsheetId}`],
         confirmLabel: 'Connect & Sync Sheet',
       });
@@ -710,9 +714,9 @@ export default function App() {
           ? 'Clear All Ledger Rows from Cloud & Google Sheet?'
           : 'Clear All Ledger Rows from Firebase Cloud?',
         description:
-          'This will permanently delete all operational rows across Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, and Salary_Ledger while keeping your Business Settings intact.',
+          'This will permanently delete all operational rows across Purchases, Sales, Recovery, Parties, Expenses, Payments, Available_Stock, Gate_Log, Employees, Salary_Ledger, and Capital_Investment while keeping your Business Settings intact.',
         details: [
-          'Clears all 10 operational ledger tabs',
+          'Clears all 11 operational ledger tabs',
           'Preserves Firm Profile and Recovery Target Settings',
           'This action cannot be undone.',
         ],
@@ -735,7 +739,7 @@ export default function App() {
         pushToast(
           'success',
           'All cloud ledger data cleared',
-          'All 10 operational ledger tabs are now completely clean and ready for fresh entries.'
+          'All 11 operational ledger tabs are now completely clean and ready for fresh entries.'
         );
       } catch (err) {
         const msg = err instanceof Error ? err.message : 'Failed to clear cloud ledger data.';
@@ -753,8 +757,8 @@ export default function App() {
     const confirmed = await requestSheetConfirmation({
       title: 'Clear All Local Ledger Data?',
       description:
-        'This will permanently remove all locally stored entries across Purchases, Sales, Stock, Gate Log, Recovery, Parties, Payroll, Payments, and Expenses while keeping your firm settings.',
-      details: ['All 10 ledger tabs will be reset to empty.', 'Firm profile and target recovery settings will remain saved.'],
+        'This will permanently remove all locally stored entries across Purchases, Sales, Stock, Gate Log, Recovery, Parties, Payroll, Capital Investment, Payments, and Expenses while keeping your firm settings.',
+      details: ['All 11 operational ledger tabs will be reset to empty.', 'Firm profile and target recovery settings will remain saved.'],
       confirmLabel: 'Clear Local Data',
       tone: 'danger',
     });
@@ -1827,6 +1831,42 @@ export default function App() {
       { successMsg: 'Salary record deleted', alreadyConfirmed: true }
     );
 
+  // Capital Investment & Drawings handlers
+  const handleAddCapitalEntry = (input: {
+    date: string;
+    entryType: CapitalEntryType;
+    investorOrSource: string;
+    amount: number;
+    paymentMode: PaymentMode;
+    paymentRef: string;
+    notes: string;
+  }) =>
+    runSaveMutation(
+      async () => {
+        await addSheetRow(sheetConfig, 'Capital_Investment', buildCapitalRow(input));
+      },
+      {
+        successMsg: `${input.entryType} of ${formatINR(input.amount)} saved`,
+        confirm: {
+          title: `Add ${input.entryType} to Capital_Investment?`,
+          description: 'Confirm saving this capital / drawing entry to your ledger.',
+          details: [
+            `Source / Partner: ${input.investorOrSource}`,
+            `Amount: ${formatINR(input.amount)} (${input.paymentMode}${input.paymentRef ? ` · ${input.paymentRef}` : ''})`,
+          ],
+          confirmLabel: 'Save Capital Entry',
+        },
+      }
+    );
+
+  const handleDeleteCapitalEntry = (rowNumber: number) =>
+    runSaveMutation(
+      async () => {
+        await deleteSheetRow(sheetConfig, 'Capital_Investment', rowNumber);
+      },
+      { successMsg: 'Capital entry deleted', alreadyConfirmed: true }
+    );
+
   // Settings handlers
   const handleSaveSettings = (next: AppSettings) =>
     runSaveMutation(
@@ -2299,7 +2339,10 @@ export default function App() {
             <ReportsScreen
               data={data}
               linkedSpreadsheetId={sheetConfig.spreadsheetId}
+              saving={saving}
               onQuickAddExpense={() => handleQuickAdd('expense')}
+              onAddCapitalEntry={handleAddCapitalEntry}
+              onDeleteCapitalEntry={handleDeleteCapitalEntry}
               onNotify={(type, msg) => pushToast(type, msg)}
             />
           )}

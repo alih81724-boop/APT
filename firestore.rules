@@ -58,6 +58,7 @@ service cloud.firestore {
           'Gate_Log',
           'Employees',
           'Salary_Ledger',
+          'Capital_Investment',
           'Settings'
         ];
     }

@@ -28,6 +28,7 @@ const ALL_SHEETS: SheetName[] = [
   'Gate_Log',
   'Employees',
   'Salary_Ledger',
+  'Capital_Investment',
   'Settings',
 ];
 

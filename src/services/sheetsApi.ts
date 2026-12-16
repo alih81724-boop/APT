@@ -4,6 +4,8 @@ import {
   ActivePaymentMode,
   AllSheetData,
   AppSettings,
+  CapitalEntryType,
+  CapitalRecord,
   EmployeeRecord,
   EmployeeStatus,
   ExpenseRecord,
@@ -225,6 +227,10 @@ function loadInitialSessionStore(): Record<SheetName, unknown[][]> {
         Array.isArray(parsed.Salary_Ledger) && parsed.Salary_Ledger.length > 0
           ? parsed.Salary_Ledger
           : defaults.Salary_Ledger,
+      Capital_Investment:
+        Array.isArray(parsed.Capital_Investment) && parsed.Capital_Investment.length > 0
+          ? parsed.Capital_Investment
+          : defaults.Capital_Investment,
       Settings: migratedSettings,
     };
 
@@ -241,6 +247,10 @@ function loadInitialSessionStore(): Record<SheetName, unknown[][]> {
         Gate_Log: purgeDummyRowsFromSheet(store.Gate_Log, SHEET_HEADERS.Gate_Log),
         Employees: purgeDummyRowsFromSheet(store.Employees, SHEET_HEADERS.Employees),
         Salary_Ledger: purgeDummyRowsFromSheet(store.Salary_Ledger, SHEET_HEADERS.Salary_Ledger),
+        Capital_Investment: purgeDummyRowsFromSheet(
+          store.Capital_Investment,
+          SHEET_HEADERS.Capital_Investment
+        ),
         Settings: migratedSettings,
       };
       purgeDummyVaultEntries();
@@ -854,6 +864,36 @@ function parseSalaryLedger(rows: unknown[][]): SalaryRecord[] {
   return result;
 }
 
+function normalizeCapitalEntryType(raw: unknown): CapitalEntryType {
+  const s = String(raw ?? '').trim().toLowerCase();
+  if (s.includes('working')) return 'Additional Working Capital';
+  if (s.includes('loan in') || s.includes('partner loan')) return 'Partner Loan In';
+  if (s.includes('drawing') || s.includes('withdraw')) return 'Drawing / Withdrawal';
+  if (s.includes('repay')) return 'Loan Repayment';
+  return 'Capital Introduced';
+}
+
+function parseCapitalEntries(rows: unknown[][]): CapitalRecord[] {
+  const result: CapitalRecord[] = [];
+  for (let i = 1; i < rows.length; i++) {
+    const r = rows[i];
+    if (isRowEmpty(r)) continue;
+    const amount = round2(toNumber(r[3]));
+    const paymentMode = normalizePaymentMode(r[4], amount > 0);
+    result.push({
+      rowNumber: i + 1,
+      date: normalizeDateInput(r[0]),
+      entryType: normalizeCapitalEntryType(r[1]),
+      investorOrSource: String(r[2] ?? '').trim() || 'Owner Capital',
+      amount,
+      paymentMode,
+      paymentRef: String(r[5] ?? '').trim(),
+      notes: String(r[6] ?? '').trim(),
+    });
+  }
+  return result;
+}
+
 export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetData> {
   let purchaseRows: unknown[][];
   let saleRows: unknown[][];
@@ -865,6 +905,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
   let gateLogRows: unknown[][] = [SHEET_HEADERS.Gate_Log];
   let employeeRows: unknown[][] = [SHEET_HEADERS.Employees];
   let salaryLedgerRows: unknown[][] = [SHEET_HEADERS.Salary_Ledger];
+  let capitalRows: unknown[][] = [SHEET_HEADERS.Capital_Investment];
   let settingRawRows: unknown[][];
 
   const accessToken = getGoogleAccessToken();
@@ -882,6 +923,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
     gateLogRows = allTabs.Gate_Log || [SHEET_HEADERS.Gate_Log];
     employeeRows = allTabs.Employees || [SHEET_HEADERS.Employees];
     salaryLedgerRows = allTabs.Salary_Ledger || [SHEET_HEADERS.Salary_Ledger];
+    capitalRows = allTabs.Capital_Investment || [SHEET_HEADERS.Capital_Investment];
     settingRawRows = allTabs.Settings;
 
     // Cache the latest live Google Sheet snapshot locally so reloads show real data immediately.
@@ -896,6 +938,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
       Gate_Log: gateLogRows,
       Employees: employeeRows,
       Salary_Ledger: salaryLedgerRows,
+      Capital_Investment: capitalRows,
       Settings: settingRawRows,
     };
     persistSessionStore(sessionRowsStore);
@@ -911,6 +954,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
     gateLogRows = cloudTabs.Gate_Log || [SHEET_HEADERS.Gate_Log];
     employeeRows = cloudTabs.Employees || [SHEET_HEADERS.Employees];
     salaryLedgerRows = cloudTabs.Salary_Ledger || [SHEET_HEADERS.Salary_Ledger];
+    capitalRows = cloudTabs.Capital_Investment || [SHEET_HEADERS.Capital_Investment];
     settingRawRows = cloudTabs.Settings;
 
     sessionRowsStore = {
@@ -924,6 +968,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
       Gate_Log: gateLogRows,
       Employees: employeeRows,
       Salary_Ledger: salaryLedgerRows,
+      Capital_Investment: capitalRows,
       Settings: settingRawRows,
     };
     persistSessionStore(sessionRowsStore);
@@ -962,6 +1007,11 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
     } catch {
       salaryLedgerRows = [SHEET_HEADERS.Salary_Ledger];
     }
+    try {
+      capitalRows = await fetchSheetRowsAppsScript(config, 'Capital_Investment');
+    } catch {
+      capitalRows = [SHEET_HEADERS.Capital_Investment];
+    }
   } else {
     purchaseRows = sessionRowsStore.Purchases;
     saleRows = sessionRowsStore.Sales;
@@ -973,6 +1023,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
     gateLogRows = sessionRowsStore.Gate_Log || [SHEET_HEADERS.Gate_Log];
     employeeRows = sessionRowsStore.Employees || [SHEET_HEADERS.Employees];
     salaryLedgerRows = sessionRowsStore.Salary_Ledger || [SHEET_HEADERS.Salary_Ledger];
+    capitalRows = sessionRowsStore.Capital_Investment || [SHEET_HEADERS.Capital_Investment];
     settingRawRows = sessionRowsStore.Settings;
   }
 
@@ -989,6 +1040,7 @@ export async function loadAllSheetData(config: SheetConfig): Promise<AllSheetDat
     gateLogs: parseGateLogs(gateLogRows),
     employees: parseEmployees(employeeRows),
     salaryLedger: parseSalaryLedger(salaryLedgerRows),
+    capitalEntries: parseCapitalEntries(capitalRows),
     settingRows,
     settings,
   };
@@ -1299,6 +1351,28 @@ export function buildSalaryRow(input: {
     mode,
     paid > 0 ? (input.paymentRef || '').trim() : '',
     paid > 0 ? (input.proofId || '').trim() : '',
+    (input.notes || '').trim(),
+  ];
+}
+
+export function buildCapitalRow(input: {
+  date: string;
+  entryType: CapitalEntryType;
+  investorOrSource: string;
+  amount: number;
+  paymentMode?: PaymentMode;
+  paymentRef?: string;
+  notes?: string;
+}): (string | number)[] {
+  const amt = round2(Math.max(0, input.amount));
+  const mode: PaymentMode = amt > 0 ? input.paymentMode || 'Bank Transfer' : 'Unpaid';
+  return [
+    input.date,
+    input.entryType,
+    input.investorOrSource.trim() || 'Owner Capital',
+    amt,
+    mode,
+    (input.paymentRef || '').trim(),
     (input.notes || '').trim(),
   ];
 }

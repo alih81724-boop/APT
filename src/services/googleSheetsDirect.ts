@@ -14,6 +14,7 @@ export const ALL_SHEET_NAMES: SheetName[] = [
   'Gate_Log',
   'Employees',
   'Salary_Ledger',
+  'Capital_Investment',
   'Settings',
 ];
 

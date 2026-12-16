@@ -1,15 +1,38 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Printer, FileSpreadsheet, Plus, Calendar, Users, Package, RotateCcw, FileBarChart2, ShieldCheck } from 'lucide-react';
+import {
+  Download,
+  Printer,
+  FileSpreadsheet,
+  Plus,
+  Calendar,
+  Users,
+  Package,
+  RotateCcw,
+  FileBarChart2,
+  ShieldCheck,
+  TrendingUp,
+  Landmark,
+  Trash2,
+  ArrowUpRight,
+  ArrowDownRight,
+} from 'lucide-react';
 import {
   ActivePaymentMode,
   AllSheetData,
+  CapitalEntryType,
   ExpenseRecord,
+  PaymentMode,
   StoredPaymentProof,
 } from '../types';
+import {
+  buildProfitLossAndCapitalReports,
+  isCapitalInflow,
+} from '../utils/financialSheets';
 import {
   formatDisplayDate,
   formatINR,
   formatKg,
+  formatPercent,
   getTodayISO,
   round2,
 } from '../utils/formatters';
@@ -29,12 +52,34 @@ import { PaymentProofModal } from '../components/PaymentProofModal';
 interface ReportsScreenProps {
   data: AllSheetData;
   linkedSpreadsheetId?: string;
+  saving?: boolean;
   onQuickAddExpense: () => void;
+  onAddCapitalEntry: (input: {
+    date: string;
+    entryType: CapitalEntryType;
+    investorOrSource: string;
+    amount: number;
+    paymentMode: PaymentMode;
+    paymentRef: string;
+    notes: string;
+  }) => Promise<boolean>;
+  onDeleteCapitalEntry: (rowNumber: number) => Promise<boolean>;
   onNotify: (type: 'success' | 'error' | 'info', msg: string) => void;
 }
 
+type ReportSheetTab = 'ledger' | 'profit-loss' | 'capital-turnover';
 type DatePreset = 'today' | '7d' | 'month' | '30d' | 'all' | 'custom';
 type LedgerTypeFilter = 'All' | 'Sale' | 'Purchase' | 'Expense' | 'Recovery Cost' | 'Payment';
+
+const CAPITAL_ENTRY_TYPES: CapitalEntryType[] = [
+  'Capital Introduced',
+  'Additional Working Capital',
+  'Partner Loan In',
+  'Drawing / Withdrawal',
+  'Loan Repayment',
+];
+
+const PAYMENT_MODES: PaymentMode[] = ['Bank Transfer', 'UPI', 'Cash', 'Cheque'];
 
 const CATEGORY_COLORS = [
   '#EA580C', // Burnished Copper
@@ -66,10 +111,14 @@ function startOfMonthISO(): string {
 export const ReportsScreen: React.FC<ReportsScreenProps> = ({
   data,
   linkedSpreadsheetId,
+  saving = false,
   onQuickAddExpense,
+  onAddCapitalEntry,
+  onDeleteCapitalEntry,
   onNotify,
 }) => {
   const today = getTodayISO();
+  const [activeSubTab, setActiveSubTab] = useState<ReportSheetTab>('ledger');
   const [preset, setPreset] = useState<DatePreset>('month');
   const [fromDate, setFromDate] = useState<string>(startOfMonthISO());
   const [toDate, setToDate] = useState<string>(today);
@@ -80,6 +129,44 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
     proof: StoredPaymentProof;
     directionLabel: string;
   } | null>(null);
+
+  // Capital Entry Form state
+  const [showCapitalForm, setShowCapitalForm] = useState<boolean>(false);
+  const [capDate, setCapDate] = useState<string>(today);
+  const [capType, setCapType] = useState<CapitalEntryType>('Capital Introduced');
+  const [capSource, setCapSource] = useState<string>(data.settings.owner || 'Owner Capital');
+  const [capAmount, setCapAmount] = useState<string>('');
+  const [capMode, setCapMode] = useState<PaymentMode>('Bank Transfer');
+  const [capRef, setCapRef] = useState<string>('');
+  const [capNotes, setCapNotes] = useState<string>('');
+  const [confirmDeleteCapRow, setConfirmDeleteCapRow] = useState<number | null>(null);
+
+  const financialReports = useMemo(() => buildProfitLossAndCapitalReports(data), [data]);
+  const { profitLoss, capitalTurnover } = financialReports;
+
+  const handleCapitalSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = round2(Number(capAmount));
+    if (!Number.isFinite(amt) || amt <= 0) {
+      onNotify('error', 'Enter a valid capital amount greater than ₹0');
+      return;
+    }
+    const ok = await onAddCapitalEntry({
+      date: capDate || today,
+      entryType: capType,
+      investorOrSource: capSource.trim() || data.settings.owner || 'Owner Capital',
+      amount: amt,
+      paymentMode: capMode,
+      paymentRef: capRef.trim(),
+      notes: capNotes.trim(),
+    });
+    if (ok) {
+      setCapAmount('');
+      setCapRef('');
+      setCapNotes('');
+      setShowCapitalForm(false);
+    }
+  };
 
   const partyOptions = useMemo(() => {
     const map = new Map<string, { name: string; role?: string }>();
@@ -537,8 +624,52 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
         </div>
       </div>
 
-      {/* Report Filters: Date Range, Party & Item Type */}
-      <section className="no-print bg-white/95 border border-teal-200/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
+      {/* Report Sub-Tabs Switcher */}
+      <div className="no-print bg-white/95 border border-slate-200/90 rounded-2xl p-1.5 shadow-xs flex flex-wrap gap-1.5">
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('ledger')}
+          className={`flex-1 min-w-[180px] min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeSubTab === 'ledger'
+              ? 'bg-gradient-to-r from-[#0F766E] to-[#0284C7] text-white shadow-sm'
+              : 'text-slate-700 hover:bg-slate-100'
+          }`}
+        >
+          <FileBarChart2 className="w-4 h-4 shrink-0" />
+          <span>Daily Ledger &amp; Expenses</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('profit-loss')}
+          className={`flex-1 min-w-[190px] min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeSubTab === 'profit-loss'
+              ? 'bg-gradient-to-r from-[#EA580C] to-[#D97706] text-white shadow-sm'
+              : 'text-slate-700 hover:bg-orange-50'
+          }`}
+        >
+          <TrendingUp className="w-4 h-4 shrink-0" />
+          <span>Net Profit / Loss &amp; Margin Sheet</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveSubTab('capital-turnover')}
+          className={`flex-1 min-w-[200px] min-h-[44px] px-4 py-2 rounded-xl text-xs sm:text-sm font-bold inline-flex items-center justify-center gap-2 transition-all cursor-pointer ${
+            activeSubTab === 'capital-turnover'
+              ? 'bg-gradient-to-r from-[#1D4ED8] to-[#0F766E] text-white shadow-sm'
+              : 'text-slate-700 hover:bg-blue-50'
+          }`}
+        >
+          <Landmark className="w-4 h-4 shrink-0" />
+          <span>Capital Investment &amp; Turnover Sheet</span>
+        </button>
+      </div>
+
+      {activeSubTab === 'ledger' && (
+        <>
+          {/* Report Filters: Date Range, Party & Item Type */}
+          <section className="no-print bg-white/95 border border-teal-200/80 rounded-2xl p-4 sm:p-5 space-y-3.5 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700">
             <div className="w-7 h-7 rounded-lg bg-teal-100 text-teal-700 flex items-center justify-center shrink-0">
@@ -1000,6 +1131,893 @@ export const ReportsScreen: React.FC<ReportsScreenProps> = ({
           </div>
         )}
       </section>
+        </>
+      )}
+
+      {/* TAB 2: NET PROFIT / LOSS & MARGIN SHEET */}
+      {activeSubTab === 'profit-loss' && (
+        <div className="space-y-6">
+          {/* P&L KPI Strip */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-gradient-to-br from-sky-50/90 to-white border border-sky-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-sky-800">Sales Turnover</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-slate-900">
+                {formatINR(profitLoss.salesTurnover)}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                {formatKg(profitLoss.totalSoldKg)} · Avg {formatINR(profitLoss.avgSellRatePerKg)}/kg
+              </p>
+            </div>
+
+            <div className="bg-gradient-to-br from-amber-50/90 to-white border border-amber-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-[#B45309]">Gross Profit &amp; Margin</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-slate-900">
+                {formatINR(profitLoss.grossProfit, true)}
+              </p>
+              <p className="text-[11px] font-bold text-amber-800 mt-0.5 font-mono-num">
+                Gross Margin: {formatPercent(profitLoss.grossMarginPercent)}
+              </p>
+            </div>
+
+            <div className="bg-gradient-to-br from-rose-50/90 to-white border border-rose-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-rose-700">Operating + Recovery Cost</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-rose-950">
+                {formatINR(profitLoss.totalIndirectAndProcessingCost)}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                Exp {formatINR(profitLoss.totalOperatingExpenses)} · Rec {formatINR(profitLoss.recoveryCost)}
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl p-4 shadow-xs border ${
+                profitLoss.netProfitLoss >= 0
+                  ? 'bg-gradient-to-br from-emerald-50 to-white border-emerald-300'
+                  : 'bg-gradient-to-br from-rose-50 to-white border-rose-300'
+              }`}
+            >
+              <p
+                className={`text-xs font-bold ${
+                  profitLoss.netProfitLoss >= 0 ? 'text-emerald-800' : 'text-rose-800'
+                }`}
+              >
+                {profitLoss.statusLabel} &amp; Net Margin
+              </p>
+              <p
+                className={`mt-1 text-lg sm:text-xl font-extrabold font-mono-num ${
+                  profitLoss.netProfitLoss >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                }`}
+              >
+                {formatINR(profitLoss.netProfitLoss, true)}
+              </p>
+              <p
+                className={`text-[11px] font-extrabold mt-0.5 font-mono-num ${
+                  profitLoss.netProfitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                }`}
+              >
+                Net Margin: {formatPercent(profitLoss.netMarginPercent)}
+              </p>
+            </div>
+          </section>
+
+          {/* P&L Waterfall Statement Table */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-orange-50/80 via-white to-amber-50/60 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Net Profit / Loss &amp; Margin Statement
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Reconciled P&amp;L across Sales, COGS, Copper Recovery Costs, Staff Salary, and Expenses
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleDownloadSheetsWorkbook}
+                className="no-print min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Download P&amp;L Sheet (.xlsx)</span>
+              </button>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                    <th className="py-3 px-5 font-bold">Statement Line Item</th>
+                    <th className="py-3 px-4 font-bold text-right">Amount (INR)</th>
+                    <th className="py-3 px-4 font-bold text-right">% of Sales</th>
+                    <th className="py-3 px-5 font-bold">Calculation Basis</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  <tr>
+                    <td className="py-3 px-5 font-bold text-slate-900">1. Total Sales Turnover (Revenue)</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-bold text-slate-900">
+                      {formatINR(profitLoss.salesTurnover)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num font-semibold text-slate-700">
+                      {profitLoss.salesTurnover > 0 ? '100.00%' : '0.00%'}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-slate-600">
+                      {data.sales.length} sale bills · {formatKg(profitLoss.totalSoldKg)}
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-5 font-medium text-slate-700">2. Less: Cost of Goods Sold (COGS)</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-semibold text-rose-700">
+                      −{formatINR(profitLoss.cogs)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-slate-600">
+                      {profitLoss.salesTurnover > 0
+                        ? formatPercent((profitLoss.cogs / profitLoss.salesTurnover) * 100)
+                        : '0.00%'}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-slate-600">
+                      Weighted material cost @ avg {formatINR(profitLoss.avgCostRatePerKg)}/kg
+                    </td>
+                  </tr>
+                  <tr className="bg-amber-50/40">
+                    <td className="py-3 px-5 font-extrabold text-amber-950">3. Gross Profit &amp; Gross Margin</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-extrabold text-amber-950">
+                      {formatINR(profitLoss.grossProfit, true)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num font-extrabold text-amber-800">
+                      {formatPercent(profitLoss.grossMarginPercent)}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-amber-900/80">Sales Turnover minus COGS</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-5 font-medium text-slate-700">4. Less: Recovery / Smelting Cost</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-semibold text-rose-700">
+                      −{formatINR(profitLoss.recoveryCost)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-slate-600">
+                      {profitLoss.salesTurnover > 0
+                        ? formatPercent((profitLoss.recoveryCost / profitLoss.salesTurnover) * 100)
+                        : '0.00%'}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-slate-600">
+                      {data.recovery.length} recovery batches processed
+                    </td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-5 font-medium text-slate-700">5. Less: Staff Salary Expenses</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-semibold text-rose-700">
+                      −{formatINR(profitLoss.staffSalaryCost)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-slate-600">
+                      {profitLoss.salesTurnover > 0
+                        ? formatPercent((profitLoss.staffSalaryCost / profitLoss.salesTurnover) * 100)
+                        : '0.00%'}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-slate-600">Salary payouts synced to Expenses</td>
+                  </tr>
+                  <tr>
+                    <td className="py-3 px-5 font-medium text-slate-700">6. Less: Other Operating Expenses</td>
+                    <td className="py-3 px-4 text-right font-mono-num font-semibold text-rose-700">
+                      −{formatINR(profitLoss.otherOperatingExpenses)}
+                    </td>
+                    <td className="py-3 px-4 text-right font-mono-num text-slate-600">
+                      {profitLoss.salesTurnover > 0
+                        ? formatPercent((profitLoss.otherOperatingExpenses / profitLoss.salesTurnover) * 100)
+                        : '0.00%'}
+                    </td>
+                    <td className="py-3 px-5 text-xs text-slate-600">
+                      Yard rent, power, transport, maintenance &amp; misc
+                    </td>
+                  </tr>
+                  <tr className={profitLoss.netProfitLoss >= 0 ? 'bg-emerald-50/70' : 'bg-rose-50/70'}>
+                    <td className="py-3.5 px-5 font-extrabold text-slate-900">
+                      7. {profitLoss.statusLabel} &amp; Net Margin %
+                    </td>
+                    <td
+                      className={`py-3.5 px-4 text-right font-mono-num font-extrabold text-base ${
+                        profitLoss.netProfitLoss >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatINR(profitLoss.netProfitLoss, true)}
+                    </td>
+                    <td
+                      className={`py-3.5 px-4 text-right font-mono-num font-extrabold text-base ${
+                        profitLoss.netProfitLoss >= 0 ? 'text-emerald-800' : 'text-rose-700'
+                      }`}
+                    >
+                      {formatPercent(profitLoss.netMarginPercent)}
+                    </td>
+                    <td className="py-3.5 px-5 text-xs font-semibold text-slate-700">
+                      Matches live Dashboard Net Profit · Closing Stock {formatINR(profitLoss.closingStockValue)}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Monthly P&L & Margin Sheet */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-orange-50/40 border-b border-slate-200/80">
+              <h2 className="text-base font-bold text-slate-900">
+                Monthly Profit / Loss &amp; Margin Sheet ({profitLoss.monthlyRows.length})
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Month-by-month sales turnover, COGS, gross margin %, expenses, and net margin %
+              </p>
+            </div>
+
+            {profitLoss.monthlyRows.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">No monthly financial entries yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Record purchases, sales, recovery, or expenses to populate your monthly P&amp;L margin sheet.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-3 px-4 font-bold">Month</th>
+                      <th className="py-3 px-3 font-bold text-right">Sales</th>
+                      <th className="py-3 px-3 font-bold text-right">Est. COGS</th>
+                      <th className="py-3 px-3 font-bold text-right">Gross Profit</th>
+                      <th className="py-3 px-3 font-bold text-right">Gross %</th>
+                      <th className="py-3 px-3 font-bold text-right">Exp + Rec</th>
+                      <th className="py-3 px-3 font-bold text-right">Net P&amp;L</th>
+                      <th className="py-3 px-4 font-bold text-right">Net Margin %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                    {profitLoss.monthlyRows.map((m) => (
+                      <tr key={m.monthKey} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
+                          {m.monthLabel}
+                          <span className="block text-[11px] font-normal text-slate-500 font-mono-num">
+                            {m.salesCount} bills · {formatKg(m.soldWeightKg)}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-semibold text-slate-900">
+                          {formatINR(m.salesTurnover)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-700">
+                          {formatINR(m.cogs)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-semibold text-amber-900">
+                          {formatINR(m.grossProfit, true)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-bold text-amber-800">
+                          {formatPercent(m.grossMarginPercent)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-rose-700">
+                          {formatINR(round2(m.operatingExpenses + m.recoveryCost))}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-mono-num font-extrabold ${
+                            m.netProfitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatINR(m.netProfitLoss, true)}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono-num font-extrabold ${
+                            m.netProfitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatPercent(m.netMarginPercent)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Deal-Wise Sales Margin Sheet */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-emerald-50/70 via-white to-teal-50/60 border-b border-slate-200/80">
+              <h2 className="text-base font-bold text-slate-900">
+                Deal-Wise Sales Margin Sheet ({profitLoss.saleMarginRows.length})
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Per-invoice gross margin using linked Stock Batch purchase rate or weighted material average cost
+              </p>
+            </div>
+
+            {profitLoss.saleMarginRows.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">No sales invoices recorded yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Once sales are recorded, each deal&apos;s profit and margin % will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-3 px-4 font-bold">Date / Buyer</th>
+                      <th className="py-3 px-3 font-bold">Material / Batch</th>
+                      <th className="py-3 px-3 font-bold text-right">Weight</th>
+                      <th className="py-3 px-3 font-bold text-right">Sell Rate</th>
+                      <th className="py-3 px-3 font-bold text-right">Cost Rate</th>
+                      <th className="py-3 px-3 font-bold text-right">Sale Value</th>
+                      <th className="py-3 px-3 font-bold text-right">Gross Profit</th>
+                      <th className="py-3 px-4 font-bold text-right">Margin %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                    {profitLoss.saleMarginRows.map((row) => (
+                      <tr key={`${row.rowNumber}-${row.date}`} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4">
+                          <p className="font-bold text-slate-900">{row.buyer}</p>
+                          <p className="text-[11px] text-slate-500 font-mono-num">
+                            {formatDisplayDate(row.date)}
+                          </p>
+                        </td>
+                        <td className="py-3 px-3">
+                          <p className="font-semibold text-slate-800">{row.material}</p>
+                          <p className="text-[11px] text-slate-500 font-mono-num">
+                            {row.batchId} · {row.costSource}
+                          </p>
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-800">
+                          {formatKg(row.weightKg)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-800">
+                          {formatINR(row.sellRatePerKg)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-600">
+                          {formatINR(row.costRatePerKg)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-semibold text-slate-900">
+                          {formatINR(row.revenue)}
+                        </td>
+                        <td
+                          className={`py-3 px-3 text-right font-mono-num font-bold ${
+                            row.grossProfit >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatINR(row.grossProfit, true)}
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono-num font-extrabold ${
+                            row.marginPercent >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatPercent(row.marginPercent)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* TAB 3: CAPITAL INVESTMENT & TURNOVER SHEET */}
+      {activeSubTab === 'capital-turnover' && (
+        <div className="space-y-6">
+          {/* Capital & Turnover KPI Strip */}
+          <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+            <div className="bg-gradient-to-br from-blue-50/90 to-white border border-blue-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-blue-800">Net Capital Invested</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-slate-900">
+                {formatINR(capitalTurnover.netCapitalInvested)}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                In {formatINR(capitalTurnover.totalCapitalAdded)} · Out {formatINR(capitalTurnover.totalCapitalWithdrawn)}
+              </p>
+            </div>
+
+            <div className="bg-gradient-to-br from-emerald-50/90 to-white border border-emerald-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-emerald-800">Sales Turnover</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-emerald-900">
+                {formatINR(capitalTurnover.businessTurnover)}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                Total Trade Volume: {formatINR(capitalTurnover.totalTradeVolume)}
+              </p>
+            </div>
+
+            <div className="bg-gradient-to-br from-indigo-50/90 to-white border border-indigo-200/90 rounded-2xl p-4 shadow-xs">
+              <p className="text-xs font-bold text-indigo-800">Capital Turnover Ratio</p>
+              <p className="mt-1 text-lg sm:text-xl font-extrabold font-mono-num text-indigo-950">
+                {capitalTurnover.capitalTurnoverRatio.toFixed(2)}x
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                Trade Vol: {capitalTurnover.tradeVolumeTurnoverRatio.toFixed(2)}x
+              </p>
+            </div>
+
+            <div
+              className={`rounded-2xl p-4 shadow-xs border ${
+                capitalTurnover.roiPercent >= 0
+                  ? 'bg-gradient-to-br from-teal-50 to-white border-teal-300'
+                  : 'bg-gradient-to-br from-rose-50 to-white border-rose-300'
+              }`}
+            >
+              <p
+                className={`text-xs font-bold ${
+                  capitalTurnover.roiPercent >= 0 ? 'text-teal-800' : 'text-rose-800'
+                }`}
+              >
+                Return on Capital (ROI)
+              </p>
+              <p
+                className={`mt-1 text-lg sm:text-xl font-extrabold font-mono-num ${
+                  capitalTurnover.roiPercent >= 0 ? 'text-teal-900' : 'text-rose-700'
+                }`}
+              >
+                {formatPercent(capitalTurnover.roiPercent)}
+              </p>
+              <p className="text-[11px] text-slate-600 mt-0.5 font-mono-num">
+                Net Profit {formatINR(capitalTurnover.netProfitLoss, true)}
+              </p>
+            </div>
+          </section>
+
+          {/* Capital Deployment & Add Entry Bar */}
+          <section className="bg-white/95 border border-blue-200/80 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-blue-50/80 via-white to-teal-50/60 border-b border-slate-200/80 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Capital Investment &amp; Turnover Sheet
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Track owner equity, additional working capital, partner loans, drawings, and how fast capital turns into sales
+                </p>
+              </div>
+              <div className="no-print flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowCapitalForm((v) => !v)}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-gradient-to-r from-[#1D4ED8] to-[#0F766E] hover:opacity-95 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>{showCapitalForm ? 'Close Form' : 'Add Capital / Drawing'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDownloadSheetsWorkbook}
+                  className="min-h-[40px] px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer shadow-xs"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>Export Sheet (.xlsx)</span>
+                </button>
+              </div>
+            </div>
+
+            {showCapitalForm && (
+              <form
+                onSubmit={handleCapitalSubmit}
+                className="no-print p-5 bg-blue-50/40 border-b border-blue-200/70 space-y-4"
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                  <div>
+                    <label htmlFor="cap-date" className="block text-xs font-bold text-slate-700 mb-1">
+                      Date
+                    </label>
+                    <input
+                      id="cap-date"
+                      type="date"
+                      value={capDate}
+                      onChange={(e) => setCapDate(e.target.value)}
+                      required
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-mono-num text-slate-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cap-type" className="block text-xs font-bold text-slate-700 mb-1">
+                      Entry Type
+                    </label>
+                    <select
+                      id="cap-type"
+                      value={capType}
+                      onChange={(e) => setCapType(e.target.value as CapitalEntryType)}
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900"
+                    >
+                      {CAPITAL_ENTRY_TYPES.map((t) => (
+                        <option key={t} value={t}>
+                          {t} {isCapitalInflow(t) ? '(+ Inflow)' : '(- Outflow)'}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cap-source" className="block text-xs font-bold text-slate-700 mb-1">
+                      Investor / Partner / Source
+                    </label>
+                    <input
+                      id="cap-source"
+                      type="text"
+                      value={capSource}
+                      onChange={(e) => setCapSource(e.target.value)}
+                      placeholder="e.g. Arsh Ansari / Self / Partner"
+                      required
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cap-amount" className="block text-xs font-bold text-slate-700 mb-1">
+                      Amount (INR)
+                    </label>
+                    <input
+                      id="cap-amount"
+                      type="number"
+                      min="1"
+                      step="0.01"
+                      value={capAmount}
+                      onChange={(e) => setCapAmount(e.target.value)}
+                      placeholder="e.g. 500000"
+                      required
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm font-mono-num text-slate-900"
+                    />
+                  </div>
+
+                  <div>
+                    <label htmlFor="cap-mode" className="block text-xs font-bold text-slate-700 mb-1">
+                      Payment Mode
+                    </label>
+                    <select
+                      id="cap-mode"
+                      value={capMode}
+                      onChange={(e) => setCapMode(e.target.value as PaymentMode)}
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900"
+                    >
+                      {PAYMENT_MODES.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="cap-ref" className="block text-xs font-bold text-slate-700 mb-1">
+                      Reference / UTR / Cheque No
+                    </label>
+                    <input
+                      id="cap-ref"
+                      type="text"
+                      value={capRef}
+                      onChange={(e) => setCapRef(e.target.value)}
+                      placeholder="Optional bank / UPI ref"
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-end">
+                  <div className="flex-1">
+                    <label htmlFor="cap-notes" className="block text-xs font-bold text-slate-700 mb-1">
+                      Notes
+                    </label>
+                    <input
+                      id="cap-notes"
+                      type="text"
+                      value={capNotes}
+                      onChange={(e) => setCapNotes(e.target.value)}
+                      placeholder="Purpose (e.g. Opening stock purchase fund, personal drawing)"
+                      className="w-full min-h-[44px] px-3 py-2 bg-white border border-slate-300 rounded-xl text-sm text-slate-900"
+                    />
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowCapitalForm(false)}
+                      className="min-h-[44px] px-4 py-2 rounded-xl border border-slate-300 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={saving}
+                      className="min-h-[44px] px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 disabled:opacity-50 text-white text-xs font-bold cursor-pointer"
+                    >
+                      {saving ? 'Saving...' : 'Save Capital Entry'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            {/* Capital Structure & Working Capital Breakdown */}
+            <div className="p-5 grid grid-cols-1 md:grid-cols-2 gap-5">
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                  Capital Structure Breakdown
+                </div>
+                <div className="divide-y divide-slate-100 text-sm">
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">Capital Introduced (Owner Equity)</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {formatINR(capitalTurnover.capitalIntroduced)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">Additional Working Capital</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {formatINR(capitalTurnover.additionalWorkingCapital)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">Partner / Business Loan In</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {formatINR(capitalTurnover.partnerLoanIn)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-rose-700">Less: Drawings / Withdrawals</span>
+                    <span className="font-mono-num font-bold text-rose-700">
+                      −{formatINR(capitalTurnover.drawings)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-rose-700">Less: Loan Repayments</span>
+                    <span className="font-mono-num font-bold text-rose-700">
+                      −{formatINR(capitalTurnover.loanRepayments)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-3 flex justify-between bg-blue-50/70">
+                    <span className="font-extrabold text-blue-950">Net Capital Invested</span>
+                    <span className="font-mono-num font-extrabold text-blue-950">
+                      {formatINR(capitalTurnover.netCapitalInvested)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="border border-slate-200 rounded-xl overflow-hidden">
+                <div className="px-4 py-2.5 bg-slate-50 border-b border-slate-200 text-xs font-extrabold uppercase tracking-wider text-slate-600">
+                  Where Capital Is Deployed &amp; Turnover
+                </div>
+                <div className="divide-y divide-slate-100 text-sm">
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">Closing Stock Valuation</span>
+                    <span className="font-mono-num font-bold text-slate-900">
+                      {formatINR(capitalTurnover.closingStockValue)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">+ Buyer Receivables (To Collect)</span>
+                    <span className="font-mono-num font-bold text-emerald-700">
+                      {formatINR(capitalTurnover.totalReceivable)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">− Supplier Payables (Due)</span>
+                    <span className="font-mono-num font-bold text-rose-700">
+                      −{formatINR(capitalTurnover.totalPayable)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between bg-slate-50/70">
+                    <span className="font-bold text-slate-900">Working Capital Employed</span>
+                    <span className="font-mono-num font-extrabold text-slate-900">
+                      {formatINR(capitalTurnover.workingCapitalEmployed)}
+                    </span>
+                  </div>
+                  <div className="px-4 py-2.5 flex justify-between">
+                    <span className="text-slate-700">Working Capital Turnover</span>
+                    <span className="font-mono-num font-bold text-indigo-800">
+                      {capitalTurnover.workingCapitalTurnoverRatio.toFixed(2)}x
+                    </span>
+                  </div>
+                  <div className="px-4 py-3 flex justify-between bg-teal-50/70">
+                    <span className="font-extrabold text-teal-950">Cash Balance (Incl. Capital)</span>
+                    <span className="font-mono-num font-extrabold text-teal-950">
+                      {formatINR(capitalTurnover.cashBalanceWithCapital, true)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Monthly Turnover & Capital Sheet */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-slate-50 via-white to-blue-50/40 border-b border-slate-200/80">
+              <h2 className="text-base font-bold text-slate-900">
+                Monthly Turnover &amp; Capital Sheet ({capitalTurnover.monthlyRows.length})
+              </h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                Monthly capital inflow/outflow, cumulative capital base, sales &amp; purchase turnover, and monthly turnover ratio
+              </p>
+            </div>
+
+            {capitalTurnover.monthlyRows.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">No monthly turnover entries yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Add your opening capital investment and trade entries to track monthly turnover speed.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[11px] uppercase tracking-wider text-slate-500">
+                      <th className="py-3 px-4 font-bold">Month</th>
+                      <th className="py-3 px-3 font-bold text-right">Capital Added</th>
+                      <th className="py-3 px-3 font-bold text-right">Drawings</th>
+                      <th className="py-3 px-3 font-bold text-right">Net Capital Base</th>
+                      <th className="py-3 px-3 font-bold text-right">Sales Turnover</th>
+                      <th className="py-3 px-3 font-bold text-right">Purchase Spend</th>
+                      <th className="py-3 px-3 font-bold text-right">Turnover Ratio</th>
+                      <th className="py-3 px-4 font-bold text-right">Net Margin %</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 text-xs sm:text-sm">
+                    {capitalTurnover.monthlyRows.map((m) => (
+                      <tr key={m.monthKey} className="hover:bg-slate-50/70">
+                        <td className="py-3 px-4 font-bold text-slate-900 whitespace-nowrap">
+                          {m.monthLabel}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-emerald-700 font-semibold">
+                          {formatINR(m.capitalAdded)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-rose-700">
+                          {formatINR(m.capitalWithdrawn)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-bold text-blue-900">
+                          {formatINR(m.cumulativeNetCapital)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-bold text-slate-900">
+                          {formatINR(m.salesTurnover)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num text-slate-700">
+                          {formatINR(m.purchaseSpend)}
+                        </td>
+                        <td className="py-3 px-3 text-right font-mono-num font-extrabold text-indigo-800">
+                          {m.monthlyTurnoverRatio.toFixed(2)}x
+                        </td>
+                        <td
+                          className={`py-3 px-4 text-right font-mono-num font-bold ${
+                            m.netProfitLoss >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatPercent(m.netMarginPercent)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+
+          {/* Capital Investment Register */}
+          <section className="bg-white/95 border border-slate-200/90 rounded-2xl overflow-hidden shadow-xs">
+            <div className="px-5 py-4 bg-gradient-to-r from-indigo-50/70 via-white to-slate-50 border-b border-slate-200/80 flex items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900">
+                  Capital Investment Register ({data.capitalEntries.length})
+                </h2>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  Saved in Firebase Cloud &amp; Capital_Investment tab of your Google Sheet
+                </p>
+              </div>
+              {!showCapitalForm && (
+                <button
+                  type="button"
+                  onClick={() => setShowCapitalForm(true)}
+                  className="no-print min-h-[36px] px-3.5 py-1.5 rounded-xl bg-blue-700 hover:bg-blue-800 text-white text-xs font-bold inline-flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Add Entry</span>
+                </button>
+              )}
+            </div>
+
+            {data.capitalEntries.length === 0 ? (
+              <div className="px-5 py-10 text-center">
+                <p className="text-sm font-semibold text-slate-800">No capital entries recorded yet</p>
+                <p className="text-xs text-slate-500 mt-1">
+                  Click &quot;Add Capital / Drawing&quot; above to enter your opening capital investment so Capital Turnover Ratio and ROI % calculate accurately.
+                </p>
+              </div>
+            ) : (
+              <div className="divide-y divide-slate-100">
+                {[...data.capitalEntries]
+                  .sort((a, b) => b.date.localeCompare(a.date) || b.rowNumber - a.rowNumber)
+                  .map((entry) => {
+                    const inflow = isCapitalInflow(entry.entryType);
+                    return (
+                      <div
+                        key={entry.rowNumber}
+                        className="px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 hover:bg-slate-50/70"
+                      >
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span
+                              className={`inline-flex items-center gap-1 font-bold ${
+                                inflow ? 'text-emerald-700' : 'text-rose-700'
+                              }`}
+                            >
+                              {inflow ? (
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              ) : (
+                                <ArrowDownRight className="w-3.5 h-3.5" />
+                              )}
+                              {entry.entryType}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span className="font-mono-num text-slate-600">
+                              {formatDisplayDate(entry.date)}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span className="font-semibold text-slate-700">{entry.paymentMode}</span>
+                            {entry.paymentRef && (
+                              <>
+                                <span className="text-slate-400">·</span>
+                                <span className="font-mono-num text-slate-500">{entry.paymentRef}</span>
+                              </>
+                            )}
+                          </div>
+                          <p className="text-sm font-bold text-slate-900 mt-0.5">
+                            {entry.investorOrSource}
+                          </p>
+                          {entry.notes && (
+                            <p className="text-xs text-slate-600 mt-0.5">{entry.notes}</p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={`text-base font-extrabold font-mono-num ${
+                              inflow ? 'text-emerald-700' : 'text-rose-700'
+                            }`}
+                          >
+                            {inflow ? '+' : '−'}
+                            {formatINR(entry.amount)}
+                          </span>
+
+                          {confirmDeleteCapRow === entry.rowNumber ? (
+                            <div className="no-print flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={saving}
+                                onClick={async () => {
+                                  await onDeleteCapitalEntry(entry.rowNumber);
+                                  setConfirmDeleteCapRow(null);
+                                }}
+                                className="px-2.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-bold cursor-pointer"
+                              >
+                                Confirm
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteCapRow(null)}
+                                className="px-2.5 py-1.5 rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              aria-label={`Delete ${entry.entryType} entry`}
+                              onClick={() => setConfirmDeleteCapRow(entry.rowNumber)}
+                              className="no-print min-w-[36px] min-h-[36px] rounded-xl text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center cursor-pointer"
+                            >
+                              <Trash2 className="w-4 h-4" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
 
       <PaymentProofModal
         proof={viewingProof?.proof || null}

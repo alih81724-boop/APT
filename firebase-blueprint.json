@@ -60,6 +60,7 @@
             "Gate_Log",
             "Employees",
             "Salary_Ledger",
+            "Capital_Investment",
             "Settings"
           ],
           "description": "Logical APT ledger tab name."
