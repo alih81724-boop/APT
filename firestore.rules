@@ -1,0 +1,161 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default-deny everything unless explicitly allowed below.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'alih81724@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isWorkspaceOwner(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId)) &&
+        get(/databases/$(database)/documents/users/$(userId)).data.ownerId == request.auth.uid;
+    }
+
+    function isValidSheetName(sheetName) {
+      return sheetName is string &&
+        sheetName.size() > 0 &&
+        sheetName.size() <= 32 &&
+        sheetName in [
+          'Purchases',
+          'Sales',
+          'Recovery',
+          'Parties',
+          'Expenses',
+          'Payments',
+          'Available_Stock',
+          'Gate_Log',
+          'Employees',
+          'Salary_Ledger',
+          'Settings'
+        ];
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'email', 'displayName', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        data.email is string &&
+        data.email.size() <= 200 &&
+        data.displayName is string &&
+        data.displayName.size() <= 150 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerRow(data, userId) {
+      return data.keys().hasAll(['ownerId', 'sheet', 'seq', 'cells', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['ownerId', 'sheet', 'seq', 'cells', 'createdAt', 'updatedAt']) &&
+        isValidId(data.ownerId) &&
+        data.ownerId == userId &&
+        isValidSheetName(data.sheet) &&
+        (data.seq is int || data.seq is float) &&
+        data.seq >= 0 &&
+        data.seq <= 1000000000 &&
+        data.cells is list &&
+        data.cells.size() >= 2 &&
+        data.cells.size() <= 20 &&
+        data.cells[0] is string &&
+        data.cells[0].size() <= 200 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && (isOwner(adminId) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isSignedIn() && (existing().ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isOwner(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidUserWorkspace(incoming(), userId) &&
+        (
+          isAdmin() ||
+          (
+            isOwner(userId) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'updatedAt'])
+          )
+        ) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isAdmin());
+
+      match /ledgerRows/{rowId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(rowId) && (isOwner(userId) || isAdmin());
+        allow list: if isSignedIn() && isValidId(userId) && (existing().ownerId == request.auth.uid || isAdmin());
+        allow create: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(rowId) &&
+          isValidLedgerRow(incoming(), userId) &&
+          (isOwner(userId) || isAdmin()) &&
+          incoming().ownerId == userId &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          (isWorkspaceOwner(userId) || isAdmin());
+        allow update: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(rowId) &&
+          isValidLedgerRow(incoming(), userId) &&
+          (
+            isAdmin() ||
+            (
+              isOwner(userId) &&
+              isWorkspaceOwner(userId) &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['sheet', 'seq', 'cells', 'updatedAt'])
+            )
+          ) &&
+          incoming().ownerId == existing().ownerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time;
+        allow delete: if isVerifiedUser() &&
+          isValidId(userId) &&
+          isValidId(rowId) &&
+          (isAdmin() || (isOwner(userId) && isWorkspaceOwner(userId)));
+      }
+    }
+  }
+}

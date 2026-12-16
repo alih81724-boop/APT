@@ -1,0 +1,123 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Authenticated APT operator workspace document holding owner identity and profile metadata.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the workspace owner."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Verified Google account email."
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 150,
+          "description": "Display name of the operator."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was last updated."
+        }
+      },
+      "required": ["ownerId", "email", "displayName", "createdAt", "updatedAt"]
+    },
+    "LedgerRow": {
+      "title": "LedgerRow",
+      "description": "Single operational ledger row belonging to one of the 11 APT tabs inside a user workspace.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "maxLength": 128,
+          "description": "Firebase Auth UID of the parent workspace owner."
+        },
+        "sheet": {
+          "type": "string",
+          "maxLength": 32,
+          "enum": [
+            "Purchases",
+            "Sales",
+            "Recovery",
+            "Parties",
+            "Expenses",
+            "Payments",
+            "Available_Stock",
+            "Gate_Log",
+            "Employees",
+            "Salary_Ledger",
+            "Settings"
+          ],
+          "description": "Logical APT ledger tab name."
+        },
+        "seq": {
+          "type": "number",
+          "description": "Monotonic sequence number preserving deterministic sheet row ordering."
+        },
+        "cells": {
+          "type": "array",
+          "description": "Ordered row cell values (2 to 20 items, cells[0] is string) matching SHEET_HEADERS."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when row was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when row was last updated."
+        }
+      },
+      "required": ["ownerId", "sheet", "seq", "cells", "createdAt", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Server-provisioned admin marker document.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16,
+          "description": "Fixed admin role marker."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200,
+          "description": "Admin email."
+        }
+      },
+      "required": ["role", "email"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Workspace root document per authenticated user."
+    },
+    "/users/{userId}/ledgerRows/{rowId}": {
+      "schema": { "$ref": "#/entities/LedgerRow" },
+      "description": "Operational ledger rows across all 11 APT sheets."
+    },
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/AdminMarker" },
+      "description": "Read-only admin authorization lookup documents."
+    }
+  }
+}
